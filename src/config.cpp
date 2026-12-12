@@ -35,7 +35,7 @@ const wchar_t* kTrigLabels[T_COUNT] = {
     L"左右ボタンを同時に押してからボールを動かす",
 };
 const wchar_t* kAccelLabels[kAccelCount] = {
-    L"なし（一定の速さ）", L"弱（W10Wheel の M5）", L"やや弱（M6）", L"中（M7）", L"やや強（M8）", L"強（M9）",
+    L"なし（一定の速さ）", L"弱", L"やや弱", L"中", L"やや強", L"強",
 };
 
 const wchar_t* kGesturePatterns[] = {
@@ -229,7 +229,7 @@ void InitConfigPath() {
 static std::wstring g_secPre;       // 見出しの前に付ける文字（空 = 共通の設定）
 static bool g_mouseOnly = false;    // マウスに関する項目だけを書き込む
 static bool IsMouseSec(const wchar_t* sec) {
-    static const wchar_t* m[] = { L"Buttons", L"Chords", L"Scroll", L"Gesture", L"LongPress", L"DoubleClick" };
+    static const wchar_t* m[] = { L"Buttons", L"Chords", L"Scroll", L"Gesture", L"LongPress", L"DoubleClick", L"Pointer" };
     for (auto x : m) if (!wcscmp(sec, x)) return true;
     return false;
 }
@@ -321,6 +321,8 @@ static void SaveBody(const Config& c) {
     IniPut(L"Scroll", L"HorizontalThreshold", c.hThreshold);
     IniPut(L"Scroll", L"RealWheel", c.realWheel);
     IniPut(L"Scroll", L"CursorChange", c.cursorChange);
+    IniPut(L"Pointer", L"Speed", c.ptrSpeed);
+    IniPut(L"Pointer", L"Accel", c.ptrAccel);
 
     IniPut(L"General", L"Theme", c.theme);
     for (int b = 0; b < B_COUNT; b++) {
@@ -370,7 +372,7 @@ static void SaveBody(const Config& c) {
 }
 
 static const int kMaxProfiles = 8;
-static const wchar_t* kMouseSecs[] = { L"Buttons", L"Chords", L"Scroll", L"Gesture", L"LongPress", L"DoubleClick" };
+static const wchar_t* kMouseSecs[] = { L"Buttons", L"Chords", L"Scroll", L"Gesture", L"LongPress", L"DoubleClick", L"Pointer" };
 
 void SaveConfig(const Config& c) {
     EnsureIniFile();
@@ -378,6 +380,9 @@ void SaveConfig(const Config& c) {
     SaveBody(c);
     IniPut(L"Profiles", L"ShowSwitch", c.profileOsd);
     IniPut(L"Profiles", L"Count", (int)c.profiles.size());
+    WritePrivateProfileStringW(L"MouseNames", nullptr, nullptr, g_iniPath.c_str());
+    for (auto& mn : c.mouseNames)
+        if (!mn.first.empty() && !mn.second.empty()) IniPut(L"MouseNames", mn.first.c_str(), mn.second);
     for (int i = 0; i < kMaxProfiles; i++) {
         std::wstring pre = L"P" + std::to_wstring(i + 1) + L".";
         std::wstring k = L"P" + std::to_wstring(i + 1);
@@ -404,7 +409,7 @@ Config MergeMouse(const Config& base, const Config& m) {
     r.trigger = m.trigger; r.clickIfNoMove = m.clickIfNoMove; r.dragThreshold = m.dragThreshold; r.lrTimeout = m.lrTimeout;
     r.vSpeed = m.vSpeed; r.hSpeed = m.hSpeed; r.accel = m.accel; r.reverse = m.reverse; r.hReverse = m.hReverse;
     r.horizontal = m.horizontal; r.swapAxis = m.swapAxis; r.axisLock = m.axisLock; r.vThreshold = m.vThreshold;
-    r.hThreshold = m.hThreshold; r.realWheel = m.realWheel; r.cursorChange = m.cursorChange;
+    r.hThreshold = m.hThreshold; r.realWheel = m.realWheel; r.cursorChange = m.cursorChange; r.ptrSpeed = m.ptrSpeed; r.ptrAccel = m.ptrAccel;
     r.inertia = m.inertia; r.inertiaLen = m.inertiaLen;
     r.gestureBtn = m.gestureBtn; r.gestureDist = m.gestureDist; r.gestureShow = m.gestureShow; r.gestureFreeze = m.gestureFreeze;
     r.gestures = m.gestures;
@@ -427,6 +432,16 @@ void LoadConfig() {
     g_secPre.clear();
     c = LoadBody();
     c.profileOsd = IniBool(L"Profiles", L"ShowSwitch", true);
+    {
+        std::vector<wchar_t> buf(32768);
+        DWORD len = GetPrivateProfileSectionW(L"MouseNames", buf.data(), (DWORD)buf.size(), g_iniPath.c_str());
+        for (const wchar_t* p = buf.data(); len && *p; p += wcslen(p) + 1) {
+            std::wstring line = p;
+            size_t eq = line.find(L'=');
+            if (eq == std::wstring::npos || eq == 0 || eq + 1 >= line.size()) continue;
+            c.mouseNames.push_back({ line.substr(0, eq), line.substr(eq + 1, 60) });
+        }
+    }
     int n = std::min(kMaxProfiles, std::max(0, IniInt(L"Profiles", L"Count", 0)));
     for (int i = 0; i < n; i++) {
         std::wstring k = L"P" + std::to_wstring(i + 1);
@@ -479,6 +494,8 @@ static Config LoadBody() {
     c.hThreshold = std::max(0, IniInt(L"Scroll", L"HorizontalThreshold", 10));
     c.realWheel  = IniBool(L"Scroll", L"RealWheel", false);
     c.cursorChange = IniBool(L"Scroll", L"CursorChange", false);
+    c.ptrSpeed = std::min(20, std::max(0, IniInt(L"Pointer", L"Speed", 0)));
+    c.ptrAccel = std::min(2, std::max(0, IniInt(L"Pointer", L"Accel", 0)));
 
     c.theme = std::min(2, std::max(0, IniInt(L"General", L"Theme", 0)));
     for (int b = 0; b < B_COUNT; b++) {

@@ -11,7 +11,7 @@
 #include <string>
 #include <vector>
 
-#define POINTERKIT_VERSION L"2.4.0"
+#define POINTERKIT_VERSION L"2.4.2"
 
 // ---------------------------------------------------------------------------
 // ボタン・アクション
@@ -93,6 +93,8 @@ struct Config {
     int  hThreshold = 10;      // この px を超えた横移動だけ横スクロール
     bool realWheel = false;    // 120 単位でのみ送信
     bool cursorChange = false; // スクロール中にカーソル形状を変える
+    int  ptrSpeed = 0;         // カーソルの速さ 0=Windows の設定のまま 1..20
+    int  ptrAccel = 0;         // カーソルの加速 0=Windows の設定のまま 1=オン 2=オフ
 
     // マウスジェスチャー
     Btn  gestureBtn = B_NONE;  // ジェスチャーに使うボタン（B_NONE=使わない）
@@ -135,6 +137,7 @@ struct Config {
     // マウスごとの設定（最後に動かしたマウスの設定に自動で切り替え）
     std::vector<MouseProfile> profiles;
     bool profileOsd = true;                  // 切り替えたときに画面に表示する
+    std::vector<std::pair<std::wstring, std::wstring>> mouseNames;   // 自分で付けたマウスの名前（ID, 名前）
 };
 struct MouseProfile {
     std::wstring id;       // VID_xxxx&PID_xxxx など
@@ -169,6 +172,7 @@ bool InstallHook();              // 初回はフック用スレッドを起動�
 void RemoveHook();
 void SetHookConfig(const Config& c);
 void SetInputMonitor(HWND h);     // 押されたボタンを通知する先（設定画面）。nullptr で停止
+static const UINT WM_APPLYPOINTER = WM_APP + 25; // マウスの設定が切り替わった → カーソルの速さを反映
 static const UINT WM_TPOSD = WM_APP + 22;     // lParam: std::wstring*（少し表示して自動で消す）
 static const UINT WM_TPMON = WM_APP + 23;     // 設定画面へ：wParam=x,y(千分率) lParam=指の数,辺+1
 static const UINT WM_TPCONFIG = WM_APP + 24;  // タッチパッド用スレッドへ設定を渡す

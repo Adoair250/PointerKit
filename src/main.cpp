@@ -128,9 +128,9 @@ static void ShowOsd(const std::wstring& text) {
 // 同じ働きをするソフトが動いていないか調べる
 static std::wstring FindConflicts() {
     static const wchar_t* names[][2] = {
-        { L"xmousebuttoncontrol.exe", L"X-Mouse Button Control" },
-        { L"w10wheel.exe", L"W10Wheel" },
-        { L"w10wheel.net.exe", L"W10Wheel" },
+        { L"xmousebuttoncontrol.exe", L"1" },
+        { L"w10wheel.exe", L"2" },
+        { L"w10wheel.net.exe", L"2" },
         { L"logioptionsplus_agent.exe", L"" },  // ログ用（競合ではない）
     };
     std::wstring found;
@@ -149,8 +149,8 @@ static std::wstring FindConflicts() {
             Log(L"メーカー製マウスソフトを検出: %ls", pe.szExeFile);
     }
     CloseHandle(snap);
-    if (FindWindowW(nullptr, L"W10Wheel") && found.find(L"W10Wheel") == std::wstring::npos)
-        found += std::wstring(found.empty() ? L"" : L"、") + L"W10Wheel";
+    if (FindWindowW(nullptr, L"W10Wheel") && found.find(L"2") == std::wstring::npos)
+        found += std::wstring(found.empty() ? L"" : L"、") + L"2";
     return found;
 }
 
@@ -233,6 +233,39 @@ static void ShowMenu() {
 // ---------------------------------------------------------------------------
 // 設定の反映
 // ---------------------------------------------------------------------------
+// ---------------------------------------------------------------------------
+// カーソルの速さ・加速（Windows の設定を PointerKit の動作中だけ変える）
+// ---------------------------------------------------------------------------
+static int g_origSpeed = -1;
+static int g_origMouse[3] = {};
+static void SavePointerOrig() {
+    if (g_origSpeed >= 0) return;
+    int sp = 10;
+    if (SystemParametersInfoW(SPI_GETMOUSESPEED, 0, &sp, 0)) g_origSpeed = sp; else g_origSpeed = 10;
+    SystemParametersInfoW(SPI_GETMOUSE, 0, g_origMouse, 0);
+}
+// 保存しない（再起動すれば Windows の設定に戻る）。PointerKit 終了時は元に戻す。
+static void SetPointer(int speed, const int* m) {
+    int cur = 0; SystemParametersInfoW(SPI_GETMOUSESPEED, 0, &cur, 0);
+    if (cur != speed) SystemParametersInfoW(SPI_SETMOUSESPEED, 0, (PVOID)(INT_PTR)speed, 0);
+    int cm[3] = {}; SystemParametersInfoW(SPI_GETMOUSE, 0, cm, 0);
+    if (cm[0] != m[0] || cm[1] != m[1] || cm[2] != m[2]) SystemParametersInfoW(SPI_SETMOUSE, 0, (PVOID)m, 0);
+}
+static void ApplyPointer() {
+    SavePointerOrig();
+    int idx = ActiveProfile();
+    Config c = (idx >= 0 && idx < (int)g_cfg.profiles.size()) ? MergeMouse(g_cfg, g_cfg.profiles[idx].cfg) : g_cfg;
+    int speed = (c.enabled && c.ptrSpeed > 0) ? c.ptrSpeed : g_origSpeed;
+    int m[3] = { g_origMouse[0], g_origMouse[1], g_origMouse[2] };
+    if (c.enabled && c.ptrAccel == 1) { m[0] = 6; m[1] = 10; m[2] = 1; }
+    if (c.enabled && c.ptrAccel == 2) { m[0] = 0; m[1] = 0; m[2] = 0; }
+    SetPointer(speed, m);
+}
+static void RestorePointer() {
+    if (g_origSpeed < 0) return;
+    SetPointer(g_origSpeed, g_origMouse);
+}
+
 void ApplyNewConfig(const Config& c) {
     g_cfg = c;
     SetHookConfig(c);
@@ -241,6 +274,7 @@ void ApplyNewConfig(const Config& c) {
     UpdateTray(false);
     RegisterUsHotkey();
     UpdateUsState();
+    ApplyPointer();
 }
 
 void ToggleEnabled() {
@@ -277,6 +311,7 @@ static void ReloadIfChanged() {
     UpdateTray(false);
     RegisterUsHotkey();
     UpdateUsState();
+    ApplyPointer();
 }
 
 static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
@@ -340,7 +375,11 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_ENDSESSION:
         if (wp) ApplyCursor(0);
         return 0;
+    case WM_APPLYPOINTER:
+        ApplyPointer();
+        return 0;
     case WM_DESTROY:
+        RestorePointer();
         ApplyCursor(0);
         RemoveHook();
         Shell_NotifyIconW(NIM_DELETE, &g_nid);
@@ -425,12 +464,13 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR cmd, int) {
     SetTimer(g_hwnd, TIMER_USCHECK, 3000, nullptr);
     RegisterUsHotkey();
     UpdateUsState();
+    ApplyPointer();
     StartTouchpad();
 
     std::wstring conflicts = FindConflicts();
     if (!conflicts.empty()) {
         Log(L"同じ働きのソフトが起動中: %ls", conflicts.c_str());
-        std::wstring msg = conflicts + L" が起動しています。\n\nPointerKit と同時に使うと、スクロールやボタンが正しく動かなかったり、"
+        std::wstring msg = L"マウスのボタンやスクロールを変える、同じ働きのほかのソフトが起動しています。\n\nPointerKit と同時に使うと、スクロールやボタンが正しく動かなかったり、"
                            L"マウスの動きがカクついたりします。\nタスクトレイから終了してください"
                            L"（Windows 起動時の自動起動もオフにしておくと安心です）。";
         MessageBoxW(nullptr, msg.c_str(), kAppName, MB_OK | MB_ICONWARNING | MB_SETFOREGROUND);

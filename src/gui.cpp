@@ -82,7 +82,7 @@ static int Off() { return NavW() - 220; }   // 左メニューを細くした分
 static HWND g_dlg = nullptr;
 static HFONT g_font = nullptr, g_fontBold = nullptr;
 static int g_dpi = 96;
-enum { P_BUTTONS, P_TAP, P_CHORDS, P_SCROLL, P_GESTURE, P_CORNER, P_MICE, P_TOUCHPAD, P_KEYBOARD, P_GENERAL, kPages };
+enum { P_BUTTONS, P_TAP, P_CHORDS, P_SCROLL, P_CURSOR, P_GESTURE, P_CORNER, P_MICE, P_TOUCHPAD, P_KEYBOARD, P_GENERAL, kPages };
 static bool IsMousePage(int p) { return p <= P_GESTURE; }   // マウスごとに変えられるページ
 static std::vector<HWND> g_pages[kPages];
 static int g_curPage = 0;
@@ -114,6 +114,8 @@ enum {
     IDC_CN_ACT = 1860, IDC_CN_KEY = 1870, IDC_CN_DELAY = 1880, IDC_CN_FULL,
     IDC_THEME = 1890, IDC_EXPORT, IDC_IMPORT,
     IDC_US_KB = 1900, IDC_US_MODE = 1910, IDC_US_HOT, IDC_US_CAPS, IDC_US_STATUS,
+    IDC_PTR_USE = 1970, IDC_PTR_SPEED, IDC_PTR_SPEEDLBL, IDC_PTR_ACCEL, IDC_PTR_NOW,
+    IDC_MS_NAME = 1980,
     IDC_MS_USE = 1950, IDC_MS_OSD = 1960, IDC_MS_LAST, IDC_PROF_SEL, IDC_PROF_LBL,
     IDC_OK = 1500, IDC_CANCEL, IDC_APPLY,
 };
@@ -317,10 +319,10 @@ static std::wstring GetText(int id) {
 static const int kNavW = 220;                // 左メニューの幅
 static const int PX = kNavW + 36, PY = 84;   // ページ内側の原点（カードの内側）
 static const int kWinW = PX + 560 + 36, kWinH = 610;
-static const wchar_t* kPageTitles[kPages] = { L"ボタン", L"長押し・2回押し", L"同時押し", L"スクロール", L"ジェスチャー",
+static const wchar_t* kPageTitles[kPages] = { L"ボタン", L"長押し・2回押し", L"同時押し", L"スクロール", L"カーソルの速さ", L"ジェスチャー",
                                               L"画面の四隅", L"マウスごとの設定", L"タッチパッド", L"キーボード", L"全般" };
 // Segoe Fluent Icons（Windows 11）／Segoe MDL2 Assets（Windows 10）のアイコン
-static const wchar_t* kPageIcons[kPages] = { L"\uE962", L"\uE916", L"\uE71D", L"\uE8CB", L"\uE7C9", L"\uE740", L"\uE8B7", L"\uEDA4", L"\uE765", L"\uE713" };
+static const wchar_t* kPageIcons[kPages] = { L"\uE962", L"\uE916", L"\uE71D", L"\uE8CB", L"\uE9E9", L"\uE7C9", L"\uE740", L"\uE8B7", L"\uEDA4", L"\uE765", L"\uE713" };
 
 static void BuildButtonsPage() {
     const int p = P_BUTTONS;
@@ -369,6 +371,43 @@ static void BuildChordsPage() {
     NumEdit(p, PX + 165, y + 66, 70, IDC_CH_DELAY);
     Label(p, L"動かしてよい距離（px）", PX + 270, y + 69, 170);
     NumEdit(p, PX + 445, y + 66, 70, IDC_CH_MOVE);
+}
+
+static void BuildCursorPage() {
+    const int p = P_CURSOR;
+    Label(p, L"マウスカーソルの速さと加速を、PointerKit から変えられます（Windows の「マウス」設定と同じものです）。\n"
+             L"「マウスごとの設定」と組み合わせると、トラックボールは速め・マウスは遅め、のように使い分けられます。", PX, PY, 550, 40);
+    Check(p, L"カーソルの速さを PointerKit で決める", PX, PY + 56, 400, IDC_PTR_USE);
+    Label(p, L"速さ", PX + 24, PY + 94, 70);
+    Make(p, TRACKBAR_CLASSW, L"", TBS_HORZ | TBS_AUTOTICKS | WS_TABSTOP, PX + 95, PY + 90, 360, 30, IDC_PTR_SPEED);
+    SendMessageW(Item(IDC_PTR_SPEED), TBM_SETRANGE, TRUE, MAKELPARAM(1, 20));
+    SendMessageW(Item(IDC_PTR_SPEED), TBM_SETPAGESIZE, 0, 1);
+    Label(p, L"", PX + 465, PY + 94, 80);
+    SetWindowLongPtrW(g_pages[p].back(), GWLP_ID, IDC_PTR_SPEEDLBL);
+    Label(p, L"遅い", PX + 100, PY + 122, 60);
+    Label(p, L"速い", PX + 420, PY + 122, 60);
+    Label(p, L"加速", PX, PY + 166, 90);
+    HWND a = Combo(p, PX + 95, PY + 163, 440, IDC_PTR_ACCEL);
+    for (auto t : { L"Windows の設定のまま", L"オン（速く動かすほど遠くへ進む）", L"オフ（動かした量のぶんだけ進む）" })
+        SendMessageW(a, CB_ADDSTRING, 0, (LPARAM)t);
+    Label(p, L"", PX, PY + 210, 550, 20, true);
+    SetWindowLongPtrW(g_pages[p].back(), GWLP_ID, IDC_PTR_NOW);
+    Label(p, L"・加速の「オン」は、Windows の「ポインターの精度を高める」と同じです。トラックボールで細かく\n"
+             L"　狙いたいときは「オフ」も試してみてください。\n"
+             L"・「適用」を押すと反映されます。PointerKit を終了したり無効にしたりすると、元の設定に戻ります。",
+          PX, PY + 244, 550, 76);
+}
+static void UpdatePtrLabels() {
+    if (!Item(IDC_PTR_SPEED)) return;
+    int v = (int)SendMessageW(Item(IDC_PTR_SPEED), TBM_GETPOS, 0, 0);
+    wchar_t b[32]; swprintf(b, 32, L"%d / 20", v);
+    SetWindowTextW(Item(IDC_PTR_SPEEDLBL), b);
+    int sp = 10, m[3] = {};
+    SystemParametersInfoW(SPI_GETMOUSESPEED, 0, &sp, 0);
+    SystemParametersInfoW(SPI_GETMOUSE, 0, m, 0);
+    swprintf(b, 32, L"%d / 20", sp);
+    std::wstring t = std::wstring(L"いまの状態：速さ ") + b + L"、加速 " + (m[2] ? L"オン" : L"オフ");
+    SetWindowTextW(Item(IDC_PTR_NOW), t.c_str());
 }
 
 static void BuildScrollPage() {
@@ -483,7 +522,7 @@ static void BuildKeyboardPage() {
     Check(p, L"CapsLock キーで大文字固定にする（US配列と同じ動き）", PX, PY + 304, 500, IDC_US_CAPS);
     Label(p, L"", PX, PY + 336, 400, 20, true);
     SetWindowLongPtrW(g_pages[p].back(), GWLP_ID, IDC_US_STATUS);
-    Label(p, L"※ USkey2JP など同じ働きのソフトとは同時に使わないでください。\n"
+    Label(p, L"※ キー配列を切り替えるほかのソフトとは同時に使わないでください。\n"
              L"※ Ctrl・Alt・Win と一緒に押したキーは変換しません（Alt+` で日本語入力を切り替えられます）。\n"
              L"※ 自動のときも、手動で切り替えた状態はキーボードをつなぎ直すまで続きます。",
           PX, PY + 362, 550, 60);
@@ -493,7 +532,9 @@ static void BuildKeyboardPage() {
 // マウスごとの設定
 // ---------------------------------------------------------------------------
 static const int kMaxMice = 6;
-static std::vector<std::wstring> g_msIds, g_msNames;   // 画面に並べたマウス（チェック欄の順）
+static std::vector<std::wstring> g_msIds, g_msNames;   // 画面に並べたマウス（チェック欄の順）。g_msNames は機器の名前
+static bool g_msFilling = false;                       // 名前欄に文字を入れている最中（EN_CHANGE を無視）
+static std::wstring g_followId;                        // 「設定するマウス」を合わせた最後のマウス
 static Config g_ui;          // 設定画面で編集中の内容（共通 + マウスごとの設定）
 static int g_editSlot = -1;  // いま画面に出しているのは -1 = 共通、0〜 = g_ui.profiles の番号
 
@@ -505,6 +546,31 @@ static int ProfileIndex(const std::wstring& id) {
 static Config ViewConfig() {
     if (g_editSlot < 0 || g_editSlot >= (int)g_ui.profiles.size()) return g_ui;
     return MergeMouse(g_ui, g_ui.profiles[g_editSlot].cfg);
+}
+// 自分で付けた名前（なければ空）
+static std::wstring CustomName(const Config& c, const std::wstring& id) {
+    for (auto& mn : c.mouseNames) if (mn.first == id) return mn.second;
+    return L"";
+}
+// 画面に出すマウスの名前（自分で付けた名前があればそれ）
+static std::wstring MouseDisplayName(size_t i) {
+    std::wstring n = CustomName(g_ui, g_msIds[i]);
+    return n.empty() ? g_msNames[i] : n;
+}
+// 名前欄が変わったら、名前の一覧とマウスごとの設定の名前に反映する
+static void OnMouseNameEdit(int i) {
+    if (g_msFilling || i < 0 || i >= (int)g_msIds.size()) return;
+    wchar_t buf[128] = {}; GetWindowTextW(GetDlgItem(g_dlg, IDC_MS_NAME + i), buf, 128);
+    std::wstring n = buf;
+    while (!n.empty() && iswspace(n.back())) n.pop_back();
+    while (!n.empty() && iswspace(n.front())) n.erase(n.begin());
+    for (auto& ch : n) if (ch == L'=' || ch == L'\r' || ch == L'\n') ch = L' ';
+    const std::wstring& id = g_msIds[i];
+    auto& v = g_ui.mouseNames;
+    v.erase(std::remove_if(v.begin(), v.end(), [&](auto& p) { return p.first == id; }), v.end());
+    if (!n.empty() && n != g_msNames[i]) v.push_back({ id, n });
+    int idx = ProfileIndex(id);
+    if (idx >= 0) g_ui.profiles[idx].name = MouseDisplayName(i);
 }
 
 static void BuildMicePage() {
@@ -518,8 +584,13 @@ static void BuildMicePage() {
         if (std::find(g_msIds.begin(), g_msIds.end(), pr.id) == g_msIds.end()) { g_msIds.push_back(pr.id); g_msNames.push_back(pr.name); }
     if (g_msIds.size() > (size_t)kMaxMice) { g_msIds.resize(kMaxMice); g_msNames.resize(kMaxMice); }
     for (size_t i = 0; i < g_msIds.size(); i++) {
-        std::wstring t = g_msNames[i] + L"（" + g_msIds[i] + L"）";
-        Check(p, t.c_str(), PX, PY + 74 + (int)i * 26, 550, IDC_MS_USE + (int)i);
+        int y = PY + 74 + (int)i * 26;
+        Check(p, L"", PX, y, 30, IDC_MS_USE + (int)i);
+        HWND e = Make(p, L"EDIT", L"", ES_AUTOHSCROLL | WS_TABSTOP, PX + 32, y + 1, 230, 23, IDC_MS_NAME + (int)i, WS_EX_CLIENTEDGE);
+        SendMessageW(e, EM_SETLIMITTEXT, 60, 0);
+        SendMessageW(e, EM_SETCUEBANNER, TRUE, (LPARAM)g_msNames[i].c_str());
+        std::wstring t = L"（" + g_msNames[i] + L"　" + g_msIds[i] + L"）";
+        Make(p, L"STATIC", t.c_str(), SS_LEFT | SS_NOPREFIX | SS_ENDELLIPSIS, PX + 270, y + 4, 280, 20, -1);
     }
     if (g_msIds.empty()) Label(p, L"マウスが見つかりません。", PX, PY + 76, 400);
     Label(p, L"", PX, PY + 240, 550, 20, true);
@@ -527,9 +598,10 @@ static void BuildMicePage() {
     Check(p, L"切り替わったときに画面に小さく表示する", PX, PY + 268, 500, IDC_MS_OSD);
     Label(p, L"設定のしかた",PX, PY + 306, 300, 20, true);
     Label(p, L"「ボタン」〜「ジェスチャー」のページの右上にある「設定するマウス」で、どのマウスの設定を変えるか選びます。\n"
+             L"設定画面を開いている間は、動かしたマウスに「設定するマウス」が自動で切り替わります。名前の欄は自由に書き換えられます。\n"
              L"チェックを入れたときは、いまの共通の設定がそのマウスにコピーされます。チェックを外すと、そのマウスの設定は消えます。\n"
              L"※ 同じ機種のマウスを2台つないだときは、見分けられないため同じ設定になります。",
-          PX, PY + 330, 550, 76);
+          PX, PY + 330, 550, 96);
 }
 
 // 「設定するマウス」の選択肢を作り直す
@@ -548,6 +620,15 @@ static void UpdateProfileVisibility() {
 }
 static void RefreshMiceUi() {
     for (size_t i = 0; i < g_msIds.size(); i++) SetCheck(IDC_MS_USE + (int)i, ProfileIndex(g_msIds[i]) >= 0);
+    g_msFilling = true;
+    for (size_t i = 0; i < g_msIds.size(); i++) {
+        HWND e = Item(IDC_MS_NAME + (int)i);
+        if (!e || GetFocus() == e) continue;
+        std::wstring n = MouseDisplayName(i);
+        wchar_t cur[128]; GetWindowTextW(e, cur, 128);
+        if (n != cur) SetWindowTextW(e, n.c_str());
+    }
+    g_msFilling = false;
     SetCheck(IDC_MS_OSD, g_ui.profileOsd);
     FillProfileCombo();
     UpdateProfileVisibility();
@@ -559,7 +640,7 @@ static void UpdateLastMouse() {
     if (id.empty()) t += L"（マウスを少し動かしてください）";
     else {
         std::wstring name = id;
-        for (size_t i = 0; i < g_msIds.size(); i++) if (g_msIds[i] == id) name = g_msNames[i] + L"（" + id + L"）";
+        for (size_t i = 0; i < g_msIds.size(); i++) if (g_msIds[i] == id) name = MouseDisplayName(i) + L"（" + id + L"）";
         t += name;
     }
     wchar_t cur[512]; GetWindowTextW(Item(IDC_MS_LAST), cur, 512);
@@ -701,7 +782,7 @@ static void BuildGeneralPage() {
 
     Label(p, L"ご注意", PX, PY + 238, 300, 20, true);
     Label(p, L"・管理者として実行しているアプリの上では効きません（PointerKit も管理者として起動すると効きます）。\n"
-             L"・X-Mouse Button Control や W10Wheel など、同じ働きをするソフトとは同時に使わないでください。",
+             L"・ボタンの割り当てやスクロールを変える、同じ働きのほかのソフトとは同時に使わないでください。",
           PX, PY + 260, 550, 72);
     Label(p, L"使えるマウス", PX, PY + 334, 300, 20, true);
     Label(p, L"機種は問いません（左・右・中・戻る・進むの5ボタンに対応）。専用ソフトで別の動作に割り当てているボタンは、標準の動作に戻してからお使いください。",
@@ -713,6 +794,7 @@ static void BuildGeneralPage() {
 // 値の反映
 // ---------------------------------------------------------------------------
 static void UpdateKeyEnables() {
+    if (Item(IDC_PTR_SPEED)) EnableWindow(Item(IDC_PTR_SPEED), GetCheck(IDC_PTR_USE));
     for (int b = 0; b < B_COUNT; b++)
         EnableWindow(Item(IDC_BTN_KEY + b), GetSel(IDC_BTN_ACT + b) == A_KEYS);
     for (int i = 0; i < kMaxChords; i++) {
@@ -801,6 +883,10 @@ static void LoadToUi(const Config& c) {
 
     SetSel(IDC_TRIGGER, c.trigger);
     SetCheck(IDC_CLICKNOMOVE, c.clickIfNoMove);
+    SetCheck(IDC_PTR_USE, c.ptrSpeed > 0);
+    { int sp = 10; SystemParametersInfoW(SPI_GETMOUSESPEED, 0, &sp, 0); SendMessageW(Item(IDC_PTR_SPEED), TBM_SETPOS, TRUE, c.ptrSpeed > 0 ? c.ptrSpeed : sp); }
+    SetSel(IDC_PTR_ACCEL, c.ptrAccel);
+    UpdatePtrLabels();
     SendMessageW(Item(IDC_VSPEED), TBM_SETPOS, TRUE, c.vSpeed);
     SendMessageW(Item(IDC_HSPEED), TBM_SETPOS, TRUE, c.hSpeed);
     SetSel(IDC_ACCEL, c.accel);
@@ -890,6 +976,8 @@ static bool ReadPages(Config& c, std::wstring& error) {
 
     c.trigger = (Trigger)std::max(0, GetSel(IDC_TRIGGER));
     c.clickIfNoMove = GetCheck(IDC_CLICKNOMOVE);
+    c.ptrSpeed = GetCheck(IDC_PTR_USE) ? std::max(1, std::min(20, (int)SendMessageW(Item(IDC_PTR_SPEED), TBM_GETPOS, 0, 0))) : 0;
+    c.ptrAccel = std::max(0, GetSel(IDC_PTR_ACCEL));
     c.vSpeed = (int)SendMessageW(Item(IDC_VSPEED), TBM_GETPOS, 0, 0);
     c.hSpeed = (int)SendMessageW(Item(IDC_HSPEED), TBM_GETPOS, 0, 0);
     c.accel = std::max(0, GetSel(IDC_ACCEL));
@@ -1000,9 +1088,11 @@ static bool ReadFromUi(Config& c, std::wstring& error) {
     if (g_editSlot < 0 || g_editSlot >= (int)g_ui.profiles.size()) {
         c = t;
         c.profiles = g_ui.profiles;
+        c.mouseNames = g_ui.mouseNames;
     } else {
         c = MergeMouse(t, g_ui);           // マウス以外の項目は画面のもの、マウスの項目は共通のまま
         c.profiles = g_ui.profiles;
+        c.mouseNames = g_ui.mouseNames;
         t.profiles.clear();
         c.profiles[g_editSlot].cfg = t;     // このマウスの設定
     }
@@ -1028,6 +1118,21 @@ static void OnProfileSelect() {
     if (!CommitUi()) { SendMessageW(Item(IDC_PROF_SEL), CB_SETCURSEL, g_editSlot + 1, 0); return; }
     LoadAll(g_ui, sel);
 }
+// 動かしたマウスに「設定するマウス」を合わせる（別のマウスを動かしたときだけ。手で選んだものはそのまま）
+static void FollowLastMouse() {
+    std::wstring id = LastMouseId();
+    if (id.empty() || id == g_followId) return;
+    if (!IsMousePage(g_curPage) || g_ui.profiles.empty()) return;   // マウスのページに来たときに合わせる
+    HWND cb = Item(IDC_PROF_SEL);
+    if (cb && SendMessageW(cb, CB_GETDROPPEDSTATE, 0, 0)) return;
+    g_followId = id;
+    int slot = ProfileIndex(id);
+    if (slot == g_editSlot) return;
+    Config c; std::wstring err;
+    if (!ReadFromUi(c, err)) return;   // 入力途中で取り込めないときは切り替えない
+    g_ui = c;
+    LoadAll(g_ui, slot);
+}
 static void OnMouseToggle(int i) {
     if (i < 0 || i >= (int)g_msIds.size()) return;
     bool on = GetCheck(IDC_MS_USE + i);
@@ -1038,7 +1143,7 @@ static void OnMouseToggle(int i) {
         if (g_ui.profiles.size() >= 8) { MessageBoxW(g_dlg, L"専用の設定を使えるマウスは 8 台までです。", L"PointerKit", MB_OK | MB_ICONWARNING); RefreshMiceUi(); return; }
         MouseProfile pr;
         pr.id = g_msIds[i];
-        pr.name = g_msNames[i];
+        pr.name = MouseDisplayName(i);
         pr.cfg = g_ui;                 // いまの共通の設定をコピー
         pr.cfg.profiles.clear();
         g_ui.profiles.push_back(pr);
@@ -1286,6 +1391,7 @@ static LRESULT CALLBACK SettingsProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     }
     case WM_HSCROLL:
         UpdateSpeedLabels();
+        UpdatePtrLabels();
         return 0;
     case WM_COMMAND: {
         int id = LOWORD(wp), code = HIWORD(wp);
@@ -1298,6 +1404,8 @@ static LRESULT CALLBACK SettingsProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             return 0;
         }
         if (code == CBN_SELCHANGE && id == IDC_PROF_SEL) { OnProfileSelect(); return 0; }
+        if (code == EN_CHANGE && id >= IDC_MS_NAME && id < IDC_MS_NAME + kMaxMice) { OnMouseNameEdit(id - IDC_MS_NAME); return 0; }
+        if (code == EN_KILLFOCUS && id >= IDC_MS_NAME && id < IDC_MS_NAME + kMaxMice) { FillProfileCombo(); return 0; }
         if (code == CBN_SELCHANGE || (code == BN_CLICKED && id == IDC_TP_EN) || (code == EN_CHANGE && id >= IDC_TP_W && id < IDC_TP_W + 4)) {
             UpdateKeyEnables();
             if (Item(IDC_TP_PREVIEW)) InvalidateRect(Item(IDC_TP_PREVIEW), nullptr, FALSE);
@@ -1399,7 +1507,7 @@ static LRESULT CALLBACK SettingsProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     }
     case WM_TIMER:
-        if (wp == TIMER_USSTATUS) { UpdateUsStatus(); if (g_curPage == P_MICE) UpdateLastMouse(); return 0; }
+        if (wp == TIMER_USSTATUS) { UpdateUsStatus(); if (g_curPage == P_MICE) UpdateLastMouse(); if (g_curPage == P_CURSOR) UpdatePtrLabels(); FollowLastMouse(); return 0; }
         if (wp == TIMER_WHEELMSG) {
             KillTimer(h, TIMER_WHEELMSG);
             SetWindowTextW(g_monLbl, L"マウスのボタンを押すと、ここに表示されます");
@@ -1608,6 +1716,7 @@ void ShowSettings() {
     BuildTapPage();
     BuildChordsPage();
     BuildScrollPage();
+    BuildCursorPage();
     BuildGesturePage();
     BuildCornerPage();
     BuildMicePage();
@@ -1638,7 +1747,8 @@ void ShowSettings() {
                      SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
     }
 
-    LoadAll(g_cfg);
+    g_followId = LastMouseId();
+    LoadAll(g_cfg, ActiveProfile());
     ShowPage(0);
     ShowWindow(g_dlg, SW_SHOW);
     SetForegroundWindow(g_dlg);

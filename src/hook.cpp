@@ -270,12 +270,15 @@ static void SetScrollCursor(int shape) {
     PostMessageW(g_hwnd, WM_SETSCROLLCURSOR, (WPARAM)shape, 0);
 }
 
+static const DWORD kPressSettleMs = 60;    // ボタンを押した直後のボールのブレは無視する
+static const DWORD kReleaseSettleMs = 70;  // 離す直前の逆向きの動き（離すときのブレ）は取り消す
 static const DWORD kClickGraceMs = 150;   // 押してからこの時間は
 static const int   kClickGracePx = 8;     // この量を超えるまでスクロールを始めない
 static const DWORD kClickRescueMs = 300;  // この時間内に離し
 static const int   kClickRescuePx = 16;   // 動いた量がこれ以下ならクリック扱い
 
 static void ResetInertia();
+static void ResetSent();
 static void StartScrollMode(Btn owner, POINT pt) {
     ResetInertia();
     g_scrolling = true;
@@ -284,6 +287,7 @@ static void StartScrollMode(Btn owner, POINT pt) {
     g_anchor = pt;
     g_scrollDownTick = GetTickCount();
     g_scrollTravel = 0;
+    ResetSent();
     g_accV = g_accH = 0;
     g_lockAxis = 0;
 }
@@ -312,6 +316,35 @@ static double Curve(int d) {
     return d * m[i];
 }
 
+// スクロールで送った縦ホイール量の記録（離すときのブレを取り消すため）
+struct SentRec { DWORD t; int v; };
+static SentRec g_sent[64];
+static int g_sentN = 0, g_sentHead = 0;
+static void ResetSent() { g_sentN = 0; g_sentHead = 0; }
+static void RecordSent(int v) {
+    g_sent[g_sentHead] = { GetTickCount(), v };
+    g_sentHead = (g_sentHead + 1) % 64;
+    if (g_sentN < 64) g_sentN++;
+}
+// 離す直前 kReleaseSettleMs に、それまでと逆向きに送った分だけ戻す
+static void UndoReleaseJolt() {
+    DWORD now = GetTickCount();
+    int recent = 0, before = 0;
+    for (int i = 0; i < g_sentN; i++) {
+        const SentRec& r = g_sent[(g_sentHead - 1 - i + 64) % 64];
+        if (now - r.t <= kReleaseSettleMs) recent += r.v; else before += r.v;
+    }
+    if (recent != 0 && before != 0 && ((recent > 0) != (before > 0))) {
+        SendWheel(-recent, false);
+        static int s_ul = 0;
+        if (s_ul < 20) { s_ul++; Log(L"離すときのブレを取り消し（%d → %d を戻す）", before, recent); }
+    }
+}
+static int SendAccRet(double* acc, bool horiz) {
+    int send = g_hc.realWheel ? (int)(*acc / WHEEL_DELTA) * WHEEL_DELTA : (int)*acc;
+    if (send != 0) { *acc -= send; SendWheel(send, horiz); }
+    return send;
+}
 static void SendAcc(double* acc, bool horiz) {
     int send = g_hc.realWheel ? (int)(*acc / WHEEL_DELTA) * WHEEL_DELTA : (int)*acc;
     if (send != 0) { *acc -= send; SendWheel(send, horiz); }
@@ -392,7 +425,7 @@ static void DoScroll(int dx, int dy) {
         // 下へ動かす → 下へスクロール（WHEEL は負）
         incV = -Curve(dy) * (c.vSpeed / 100.0) * (c.reverse ? -1 : 1);
         g_accV += incV;
-        SendAcc(&g_accV, false);
+        RecordSent(SendAccRet(&g_accV, false));
     }
     if (doH) {
         // 右へ動かす → 右へスクロール（HWHEEL は正）
@@ -649,6 +682,7 @@ static LRESULT HandleButtonUp(Btn b, POINT pt) {
         bool started = g_scrollStarted;
         // すぐ離して、ほとんど動いていなければ「クリック」とみなす（ブレでスクロールが始まっても右クリックを失わない）
         if (started && GetTickCount() - g_scrollDownTick < kClickRescueMs && g_scrollTravel <= kClickRescuePx) started = false;
+        if (g_scrollStarted) UndoReleaseJolt();
         if (started) StartInertia();
         EndScrollMode();
         g_state[b] = S_IDLE;
@@ -814,6 +848,7 @@ static LRESULT CALLBACK LowLevelMouseProcBody(int nCode, WPARAM wp, LPARAM lp) {
         }
         if (g_scrolling) {
             int dx = pt.x - g_anchor.x, dy = pt.y - g_anchor.y;
+            if (GetTickCount() - g_scrollDownTick < kPressSettleMs) return 1;   // 押した瞬間のブレは数えない
             if (!g_scrollStarted) {
                 // クリックのつもりで押したときの小さなブレではスクロールを始めない。
                 // 押してから少しの間は、しきい値より大きく動くまで待つ。
@@ -893,6 +928,7 @@ static void SwitchProfile(int idx) {
     static int s_pl = 0;
     if (s_pl < 30) { s_pl++; Log(L"マウスの設定を切り替え：%ls", name.c_str()); }
     if (g_base.profileOsd) PostMessageW(g_hwnd, WM_TPOSD, 0, (LPARAM)new std::wstring(L"マウスの設定：" + name));
+    PostMessageW(g_hwnd, WM_APPLYPOINTER, 0, 0);
 }
 
 static void ResetHookStateInThread() {

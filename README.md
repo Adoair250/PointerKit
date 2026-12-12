@@ -20,7 +20,8 @@
 | 画面の四隅 | カーソルを角に当てて、タスクビューやデスクトップ表示などを実行 |
 | タッチパッドの辺 | ノートPCのタッチパッドの辺をなぞって、音量・明るさ・スクロールなどを操作 |
 | US配列キーボード | Windows は日本語配列のまま、US配列キーボードで刻印どおりに入力（接続中だけ自動で切り替え） |
-| マウスごとの設定 | マウスを何台か使うとき、マウスごとに別の設定を持ち、動かしたマウスに合わせて自動で切り替え |
+| マウスごとの設定 | マウスを何台か使うとき、マウスごとに別の設定を持ち、動かしたマウスに合わせて自動で切り替え（マウスに名前も付けられます） |
+| カーソルの速さ | マウスカーソルの速さと加速を変更（マウスごとにも設定可。終了すると Windows の元の設定に戻ります） |
 | そのほか | ボタン確認表示、ダークモード、設定の書き出し・読み込み |
 
 X-Mouse Button Control と W10Wheel、USkey2JP の役割を 1 本にまとめたものです。
@@ -63,4 +64,4 @@ sh build.sh build
 
 ### English
 
-PointerKit is a portable Windows utility for mice, trackballs, touchpads and keyboards: button remapping, long-press / double-click actions, chords, trackball scrolling with inertia, mouse gestures, hot corners, per-mouse profiles that switch automatically, touchpad edge controls and US-keyboard-on-JIS-layout conversion. The UI is Japanese only. Download the zip from [Releases](../../releases/latest).
+PointerKit is a portable Windows utility for mice, trackballs, touchpads and keyboards: button remapping, long-press / double-click actions, chords, trackball scrolling with inertia, mouse gestures, hot corners, per-mouse profiles that switch automatically, pointer speed / acceleration, touchpad edge controls and US-keyboard-on-JIS-layout conversion. The UI is Japanese only. Download the zip from [Releases](../../releases/latest).
