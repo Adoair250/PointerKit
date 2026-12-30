@@ -11,7 +11,7 @@
 #include <string>
 #include <vector>
 
-#define POINTERKIT_VERSION L"2.4.2"
+#define POINTERKIT_VERSION L"2.5.0"
 
 // ---------------------------------------------------------------------------
 // ボタン・アクション
@@ -119,6 +119,7 @@ struct Config {
     // 慣性スクロール
     bool inertia = false;
     int  inertiaLen = 5;       // 余韻の長さ 1..10
+    bool inertiaHold = true;   // ボタンを押したままでも、ボールを止めたら滑らせる
 
     // 画面の四隅（左上・右上・左下・右下）
     Action corner[4];
@@ -137,6 +138,7 @@ struct Config {
     // マウスごとの設定（最後に動かしたマウスの設定に自動で切り替え）
     std::vector<MouseProfile> profiles;
     bool profileOsd = true;                  // 切り替えたときに画面に表示する
+    bool updateCheck = false;                // 新しいバージョンが出たら知らせる（起動時と1日1回 GitHub に問い合わせ）
     std::vector<std::pair<std::wstring, std::wstring>> mouseNames;   // 自分で付けたマウスの名前（ID, 名前）
 };
 struct MouseProfile {
@@ -172,6 +174,7 @@ bool InstallHook();              // 初回はフック用スレッドを起動�
 void RemoveHook();
 void SetHookConfig(const Config& c);
 void SetInputMonitor(HWND h);     // 押されたボタンを通知する先（設定画面）。nullptr で停止
+static const UINT WM_UPDATERESULT = WM_APP + 26; // 新しいバージョンの確認の結果 wParam: 0=確認できない 1=最新 2=新しいバージョンあり, lParam: 1=手動
 static const UINT WM_APPLYPOINTER = WM_APP + 25; // マウスの設定が切り替わった → カーソルの速さを反映
 static const UINT WM_TPOSD = WM_APP + 22;     // lParam: std::wstring*（少し表示して自動で消す）
 static const UINT WM_TPMON = WM_APP + 23;     // 設定画面へ：wParam=x,y(千分率) lParam=指の数,辺+1
@@ -196,7 +199,18 @@ static const UINT WM_SETSCROLLCURSOR = WM_APP + 2;
 static const UINT WM_CONFIGCHANGED = WM_APP + 3;
 static const UINT_PTR TIMER_PENDING = 1;
 static const UINT_PTR TIMER_CONFIGWATCH = 2;
-enum MenuId { ID_ENABLE = 100, ID_SETTINGS, ID_EDIT, ID_STARTUP, ID_EXIT, ID_LOG, ID_USTOGGLE };
+enum MenuId { ID_ENABLE = 100, ID_SETTINGS, ID_EDIT, ID_STARTUP, ID_EXIT, ID_LOG, ID_USTOGGLE, ID_UPDATE };
+static const UINT_PTR TIMER_UPDATE = 12;
+// 新しいバージョンの確認（update.cpp）
+void StartUpdateCheck(HWND notify, bool manual);
+std::wstring UpdateLatestVersion();
+bool IsNewerVersion(const std::wstring& latest, const std::wstring& current);
+void OpenReleasePage();
+bool StartUpdateDownload(HWND notify);
+bool InstallUpdate(const std::wstring& newExe, std::wstring& error);
+void CleanupAfterUpdate();
+static const UINT WM_UPDATEREADY = WM_APP + 27;   // lParam: DlResult*（update.cpp）
+struct DlResult { std::wstring exe, error; };
 static const UINT_PTR TIMER_USCHECK = 8, TIMER_USDEVCHANGE = 9;
 static const UINT_PTR TIMER_WATCHDOG = 3;
 bool IsStartup();
@@ -208,6 +222,7 @@ void ApplyNewConfig(const Config& c);   // GUI から
 // gui.cpp
 // ---------------------------------------------------------------------------
 void ShowSettings();
+void CloseSettings();
 
 // ---------------------------------------------------------------------------
 // keyboard.cpp（US配列キーボードの変換）

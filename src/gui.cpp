@@ -108,9 +108,9 @@ enum {
     IDC_TP_ACT = 1720, IDC_TP_W = 1730,
     IDC_G_BTN = 1600, IDC_G_SHOW, IDC_G_DIST, IDC_G_DEFAULT, IDC_G_FREEZE,
     IDC_G_PAT = 1620, IDC_G_ACT = 1640, IDC_G_KEY = 1660,
-    IDC_ENABLED = 1400, IDC_STARTUP, IDC_OPENFOLDER, IDC_RESET,
+    IDC_ENABLED = 1400, IDC_STARTUP, IDC_OPENFOLDER, IDC_RESET, IDC_UPD_CHECK, IDC_UPD_NOW,
     IDC_LP_ACT = 1800, IDC_LP_KEY = 1810, IDC_DC_ACT = 1820, IDC_DC_KEY = 1830, IDC_LP_MS = 1840, IDC_DC_MS,
-    IDC_INERTIA = 1850, IDC_INERTIA_LEN,
+    IDC_INERTIA = 1850, IDC_INERTIA_LEN, IDC_INERTIA_HOLD,
     IDC_CN_ACT = 1860, IDC_CN_KEY = 1870, IDC_CN_DELAY = 1880, IDC_CN_FULL,
     IDC_THEME = 1890, IDC_EXPORT, IDC_IMPORT,
     IDC_US_KB = 1900, IDC_US_MODE = 1910, IDC_US_HOT, IDC_US_CAPS, IDC_US_STATUS,
@@ -453,6 +453,7 @@ static void BuildScrollPage() {
     NumEdit(p, PX + 480, PY + 381, 55, IDC_VTH);
     Label(p, L"慣性で滑る長さ（1〜10）", PX, PY + 384, 200);
     NumEdit(p, PX + 205, PY + 381, 55, IDC_INERTIA_LEN);
+    Check(p, L"ボタンを押したままでも、ボールを止めたら滑らせる（もう一度ボールに触れると止まります）", PX, PY + 414, 550, IDC_INERTIA_HOLD);
 }
 
 static void SmallCombo(int page, int x, int y, int w, int id) {
@@ -780,14 +781,18 @@ static void BuildGeneralPage() {
     PushBtn(p, L"初期設定に戻す", PX + 405, PY + 166, 140, IDC_RESET);
     Label(p, L"書き出したファイルをほかの人に渡すと、相手は「設定を読み込む」で同じ設定にできます。", PX, PY + 202, 550);
 
-    Label(p, L"ご注意", PX, PY + 238, 300, 20, true);
+    Label(p, L"新しいバージョンの確認", PX, PY + 234, 300, 20, true);
+    Check(p, L"新しいバージョンが出たら知らせる", PX, PY + 256, 380, IDC_UPD_CHECK);
+    PushBtn(p, L"今すぐ確認", PX + 405, PY + 254, 140, IDC_UPD_NOW);
+    Label(p, L"オンにすると、起動時と1日1回、GitHub に最新のバージョン番号だけを問い合わせます（設定や操作の内容は送りません）。",
+          PX, PY + 284, 550, 40);
+
+    Label(p, L"ご注意", PX, PY + 326, 300, 20, true);
     Label(p, L"・管理者として実行しているアプリの上では効きません（PointerKit も管理者として起動すると効きます）。\n"
-             L"・ボタンの割り当てやスクロールを変える、同じ働きのほかのソフトとは同時に使わないでください。",
-          PX, PY + 260, 550, 72);
-    Label(p, L"使えるマウス", PX, PY + 334, 300, 20, true);
-    Label(p, L"機種は問いません（左・右・中・戻る・進むの5ボタンに対応）。専用ソフトで別の動作に割り当てているボタンは、標準の動作に戻してからお使いください。",
-          PX, PY + 356, 550, 40);
-    Label(p, (std::wstring(L"PointerKit バージョン ") + POINTERKIT_VERSION).c_str(), PX, PY + 404, 300);
+             L"・ボタンの割り当てやスクロールを変える、同じ働きのほかのソフトとは同時に使わないでください。\n"
+             L"・マウスの機種は問いません（5ボタン対応）。専用ソフトでボタンを別の動作にしている場合は、標準の動作に戻してください。",
+          PX, PY + 348, 550, 76);
+    Label(p, (std::wstring(L"PointerKit バージョン ") + POINTERKIT_VERSION).c_str(), PX, PY + 430, 300);
 }
 
 // ---------------------------------------------------------------------------
@@ -831,6 +836,7 @@ static void UpdateKeyEnables() {
     }
     for (int i = 0; i < 4; i++) EnableWindow(Item(IDC_CN_KEY + i), GetSel(IDC_CN_ACT + i) == A_KEYS);
     EnableWindow(Item(IDC_INERTIA_LEN), GetCheck(IDC_INERTIA));
+    EnableWindow(Item(IDC_INERTIA_HOLD), GetCheck(IDC_INERTIA));
     for (size_t i = 0; i < g_kbIds.size(); i++) EnableWindow(Item(IDC_US_KB + (int)i), GetSel(IDC_US_MODE) == 1);
 }
 
@@ -925,6 +931,7 @@ static void LoadToUi(const Config& c) {
     SetNum(IDC_DC_MS, c.dblMs);
     SetCheck(IDC_INERTIA, c.inertia);
     SetNum(IDC_INERTIA_LEN, c.inertiaLen);
+    SetCheck(IDC_INERTIA_HOLD, c.inertiaHold);
     for (int i = 0; i < 4; i++) {
         SetSel(IDC_CN_ACT + i, c.corner[i].type);
         SetWindowTextW(Item(IDC_CN_KEY + i), c.corner[i].type == A_KEYS ? c.corner[i].keys.c_str() : L"");
@@ -941,6 +948,7 @@ static void LoadToUi(const Config& c) {
 
     SetCheck(IDC_ENABLED, c.enabled);
     SetCheck(IDC_STARTUP, IsStartup());
+    SetCheck(IDC_UPD_CHECK, c.updateCheck);
     UpdateKeyEnables();
     UpdateSpeedLabels();
 }
@@ -1010,11 +1018,13 @@ static bool ReadPages(Config& c, std::wstring& error) {
     c.dblMs = std::max(100, std::min(1000, GetNum(IDC_DC_MS, 300)));
     c.inertia = GetCheck(IDC_INERTIA);
     c.inertiaLen = std::max(1, std::min(10, GetNum(IDC_INERTIA_LEN, 5)));
+    c.inertiaHold = GetCheck(IDC_INERTIA_HOLD);
     for (int i = 0; i < 4; i++)
         if (!readAct(IDC_CN_ACT + i, IDC_CN_KEY + i, c.corner[i], std::wstring(L"画面の") + kCornerLabels[i])) return false;
     c.cornerDelay = std::max(0, std::min(3000, GetNum(IDC_CN_DELAY, 300)));
     c.cornerSkipFull = GetCheck(IDC_CN_FULL);
     c.theme = std::max(0, std::min(2, GetSel(IDC_THEME)));
+    c.updateCheck = GetCheck(IDC_UPD_CHECK);
     c.usMode = std::max(0, std::min(2, GetSel(IDC_US_MODE)));
     c.usKeyboards.clear();
     for (size_t i = 0; i < g_kbIds.size(); i++) if (GetCheck(IDC_US_KB + (int)i)) c.usKeyboards.push_back(g_kbIds[i]);
@@ -1422,6 +1432,9 @@ static LRESULT CALLBACK SettingsProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             UpdateKeyEnables();
             return 0;
         }
+        case IDC_UPD_NOW:
+            StartUpdateCheck(g_hwnd, true);
+            return 0;
         case IDC_OPENFOLDER: {
             std::wstring arg = L"/select,\"" + g_iniPath + L"\"";
             ShellExecuteW(h, L"open", L"explorer.exe", arg.c_str(), nullptr, SW_SHOWNORMAL);
@@ -1579,6 +1592,7 @@ bool IsSettingsDialogMessage(MSG* m) {
 
 typedef UINT (WINAPI *PFN_GetDpiForSystem)();
 
+void CloseSettings() { if (g_dlg) DestroyWindow(g_dlg); }
 void ShowSettings() {
     if (g_dlg) {
         ShowWindow(g_dlg, SW_SHOWNORMAL);

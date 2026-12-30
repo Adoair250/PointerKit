@@ -237,7 +237,8 @@ static bool  g_pendLR[B_COUNT] = {};
 static bool  g_pendTap[B_COUNT] = {};  // 長押し・2回押しの判定のために保留中
 static DWORD g_dblTime[B_COUNT] = {};
 static POINT g_dblPt[B_COUNT] = {};
-static const UINT_PTR TIMER_INERTIA = 5, TIMER_CORNER = 6;
+static const UINT_PTR TIMER_INERTIA = 5, TIMER_CORNER = 6, TIMER_HOLDFLICK = 7;
+static const DWORD kHoldFlickMs = 45;   // 押したまま、ボールがこの時間止まったら慣性を始める
 
 static bool  g_scrolling = false;      // スクロールモード（カーソル固定）
 static bool  g_scrollStarted = false;  // しきい値を超えて動いたか
@@ -292,6 +293,7 @@ static void StartScrollMode(Btn owner, POINT pt) {
     g_lockAxis = 0;
 }
 static void EndScrollMode() {
+    KillTimer(g_hookWnd, TIMER_HOLDFLICK);
     g_scrolling = false;
     g_scrollStarted = false;
     g_scrollOwner = B_NONE;
@@ -353,16 +355,23 @@ static void SendAcc(double* acc, bool horiz) {
 // ---------------------------------------------------------------------------
 // 慣性スクロール：離す直前の速さで少し滑らせ、だんだん止める
 // ---------------------------------------------------------------------------
-struct InSample { DWORD t; double v, h; };
+// 細かい時刻（GetTickCount は 16ms 刻みなので、速さの計算には使わない）
+static double NowMs() {
+    static LARGE_INTEGER f = {};
+    if (!f.QuadPart) QueryPerformanceFrequency(&f);
+    LARGE_INTEGER c; QueryPerformanceCounter(&c);
+    return (double)c.QuadPart * 1000.0 / (double)f.QuadPart;
+}
+struct InSample { double t; double v, h; };
 static InSample g_inS[32];
 static int g_inN = 0, g_inHead = 0;
 static double g_inV = 0, g_inH = 0;        // 1ms あたりのホイール量
 static double g_inAccV = 0, g_inAccH = 0;
-static DWORD g_inLast = 0, g_inStart = 0;
+static double g_inLast = 0, g_inStart = 0;
 static bool g_inRunning = false;
 
 static void AddInertiaSample(double v, double h) {
-    g_inS[g_inHead] = { GetTickCount(), v, h };
+    g_inS[g_inHead] = { NowMs(), v, h };
     g_inHead = (g_inHead + 1) % 32;
     if (g_inN < 32) g_inN++;
 }
@@ -376,35 +385,41 @@ static void StartInertia() {
     int n = g_inN;
     g_inN = 0;
     if (!g_hc.inertia || n == 0) return;
-    DWORD now = GetTickCount();
+    double now = NowMs();
     int last = (g_inHead + 31) % 32;
-    if (now - g_inS[last].t > 60) return;           // 止めてから離した → 滑らせない
-    double sv = 0, sh = 0;
-    DWORD oldest = now;
+    double tLast = g_inS[last].t;
+    if (now - tLast > 70) return;                   // 止めてから離した → 滑らせない
+    // 最後に動いた時点までの直近 50ms の速さを、そのまま引き継ぐ
+    // （止まってから判定するまでの待ち時間は、速さの計算に含めない）
+    double sv = 0, sh = 0, oldest = tLast;
+    int cnt = 0;
     for (int k = 0; k < n; k++) {
         const InSample& x = g_inS[(g_inHead + 31 - k) % 32];
-        if (now - x.t > 100) break;
-        sv += x.v; sh += x.h; oldest = x.t;
+        if (tLast - x.t > 50) break;
+        sv += x.v; sh += x.h; oldest = x.t; cnt++;
     }
-    double span = std::max(16.0, (double)(now - oldest));
+    // 1つ目のサンプルの前の間隔も足す（平均の間隔で見積もる）
+    double gap = cnt > 1 ? (tLast - oldest) / (cnt - 1) : 8.0;
+    double span = std::max(8.0, (tLast - oldest) + gap);
     g_inV = sv / span;
     g_inH = sh / span;
     if (std::abs(g_inV) * 16 < 2 && std::abs(g_inH) * 16 < 2) { g_inV = g_inH = 0; return; }
     g_inAccV = g_inAccH = 0;
     g_inLast = g_inStart = now;
     g_inRunning = true;
-    SetTimer(g_hookWnd, TIMER_INERTIA, 16, nullptr);
+    SetTimer(g_hookWnd, TIMER_INERTIA, 10, nullptr);
 }
 static void InertiaTick() {
     if (!g_inRunning) { KillTimer(g_hookWnd, TIMER_INERTIA); return; }
-    DWORD now = GetTickCount();
-    double dt = std::max(1.0, (double)(now - g_inLast));
+    double now = NowMs();
+    double dt = std::max(1.0, now - g_inLast);
     g_inLast = now;
     g_inAccV += g_inV * dt;
     g_inAccH += g_inH * dt;
     SendAcc(&g_inAccV, false);
     SendAcc(&g_inAccH, true);
-    double f = std::pow(0.80 + 0.017 * std::min(10, std::max(1, g_hc.inertiaLen)), dt / 16.0);
+    // タッチパッドのように、はじめは指で動かしていた速さのまま、ゆっくり弱まる
+    double f = std::pow(0.90 + 0.008 * std::min(10, std::max(1, g_hc.inertiaLen)), dt / 16.0);
     g_inV *= f; g_inH *= f;
     if ((std::abs(g_inV) * 16 < 0.5 && std::abs(g_inH) * 16 < 0.5) || now - g_inStart > 5000) StopInertia();
 }
@@ -433,7 +448,11 @@ static void DoScroll(int dx, int dy) {
         g_accH += incH;
         SendAcc(&g_accH, true);
     }
-    if (doV || doH) AddInertiaSample(incV, incH);
+    if (doV || doH) {
+        AddInertiaSample(incV, incH);
+        // 押したままでも、ボールが止まったら滑らせる（止まったかどうかはタイマーで見る）
+        if (c.inertia && c.inertiaHold) SetTimer(g_hookWnd, TIMER_HOLDFLICK, kHoldFlickMs, nullptr);
+    }
     if (doV || doH) SetScrollCursor(doH && !doV ? 2 : doV && !doH ? 1 : 3);
 }
 
@@ -612,6 +631,19 @@ static LRESULT HandleButtonDown(Btn b, POINT pt) {
         if (hs == S_PENDING) FlushPending((Btn)h, pt, false);
     }
 
+    // ジェスチャーのボタンを押さえたまま別のボタンを押した → 同時押しの動作があればジェスチャーをやめてそれを実行
+    for (int h = 0; h < B_COUNT; h++) {
+        if (h == b || g_state[h] != S_GESTURE) continue;
+        if (const Action* pa = FindChord(h, b)) {
+            Action a = *pa;
+            g_gPattern.clear();
+            GestureOsd(L"");
+            g_state[h] = S_CHORDED;   // 押さえ側を離してもクリックやジェスチャーにしない
+            if (a.type != A_DISABLE) { RunActionDown(a, pt); RunActionUp(a); }
+            g_state[b] = S_SWALLOW;
+            return 1;
+        }
+    }
     // スクロールのボタンを押さえたまま別のボタンを押した → 同時押しの動作があればそれを実行
     for (int h = 0; h < B_COUNT; h++) {
         if (h == b || g_state[h] != S_TRIGGER) continue;
@@ -861,6 +893,7 @@ static LRESULT CALLBACK LowLevelMouseProcBody(int nCode, WPARAM wp, LPARAM lp) {
                 if (s_sc < 20) { s_sc++; Log(L"ボールスクロール開始（%ls ボタン）", g_scrollOwner >= 0 ? kBtnNames[g_scrollOwner] : L"?"); }
             }
             g_scrollTravel += std::abs(dx) + std::abs(dy);
+            if (g_inRunning && (dx || dy)) ResetInertia();   // 滑っている途中でボールに触れたら止める
             DoScroll(dx, dy);
             return 1;   // カーソルは動かさない
         }
@@ -944,6 +977,10 @@ static LRESULT CALLBACK HookWndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_TIMER:
         if (wp == TIMER_PENDING) CheckPendingTimeouts();
         else if (wp == TIMER_INERTIA) InertiaTick();
+        else if (wp == TIMER_HOLDFLICK) {
+            KillTimer(h, TIMER_HOLDFLICK);
+            if (g_scrolling && g_scrollStarted && g_hc.inertiaHold && !g_inRunning) StartInertia();
+        }
         else if (wp == TIMER_CORNER) CornerTick();
         return 0;
     case WMH_SETCONFIG: {

@@ -155,6 +155,8 @@ static std::wstring FindConflicts() {
 }
 
 HWND g_hwnd = nullptr;
+static bool g_updBalloon = false;      // いま出ている通知が「新しいバージョン」のもの
+static std::wstring g_updNotified;      // 知らせ済みのバージョン
 HINSTANCE g_hinst = nullptr;
 static NOTIFYICONDATAW g_nid = {};
 static UINT WM_TASKBARCREATED = 0;
@@ -213,6 +215,22 @@ static void Balloon(const wchar_t* text) {
     Shell_NotifyIconW(NIM_MODIFY, &n);
 }
 
+// 新しいバージョンに更新するか聞く
+static void AskUpdate() {
+    std::wstring latest = UpdateLatestVersion();
+    std::wstring msg = L"新しいバージョン " + latest + L" があります（今は " + POINTERKIT_VERSION + L"）。\n\n"
+                       L"［はい］自動でダウンロードして更新し、PointerKit を再起動します\n"
+                       L"（開いている設定画面は閉じます。保存していない変更は消えます）\n"
+                       L"［いいえ］ダウンロードページを開きます\n"
+                       L"［キャンセル］今は更新しません";
+    int r = MessageBoxW(nullptr, msg.c_str(), kAppName, MB_YESNOCANCEL | MB_ICONINFORMATION | MB_SETFOREGROUND);
+    if (r == IDNO) OpenReleasePage();
+    else if (r == IDYES) {
+        CloseSettings();
+        if (StartUpdateDownload(g_hwnd)) Balloon(L"新しいバージョンをダウンロードしています…");
+    }
+}
+
 static void ShowMenu() {
     HMENU m = CreatePopupMenu();
     AppendMenuW(m, MF_STRING, ID_SETTINGS, L"設定...");
@@ -221,6 +239,7 @@ static void ShowMenu() {
     AppendMenuW(m, MF_STRING | (UsActive() ? MF_CHECKED : 0), ID_USTOGGLE, L"US配列キーボードの変換");
     AppendMenuW(m, MF_STRING | (IsStartup() ? MF_CHECKED : 0), ID_STARTUP, L"Windows 起動時に自動で起動");
     AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(m, MF_STRING, ID_UPDATE, L"新しいバージョンを確認");
     AppendMenuW(m, MF_STRING, ID_LOG, L"動作ログを開く");
     AppendMenuW(m, MF_STRING, ID_EXIT, L"終了");
     POINT p; GetCursorPos(&p);
@@ -318,6 +337,8 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     if (msg == WM_TASKBARCREATED && WM_TASKBARCREATED) { UpdateTray(true); return 0; }
     switch (msg) {
     case WM_TRAY:
+        if (lp == NIN_BALLOONUSERCLICK) { bool u = g_updBalloon; g_updBalloon = false; if (u) AskUpdate(); return 0; }
+        if (lp == NIN_BALLOONTIMEOUT || lp == NIN_BALLOONHIDE) { g_updBalloon = false; return 0; }
         if (lp == WM_RBUTTONUP || lp == WM_CONTEXTMENU) ShowMenu();
         else if (lp == WM_LBUTTONUP || lp == WM_LBUTTONDBLCLK) ShowSettings();
         return 0;
@@ -327,6 +348,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         case ID_SETTINGS: ShowSettings(); break;
         case ID_STARTUP: SetStartup(!IsStartup()); break;
         case ID_USTOGGLE: ToggleUs(); break;
+        case ID_UPDATE: StartUpdateCheck(h, true); break;
         case ID_EXIT: Log(L"終了"); DestroyWindow(h); break;
         case ID_LOG: ShellExecuteW(nullptr, L"open", L"notepad.exe", (L"\"" + LogPath() + L"\"").c_str(), nullptr, SW_SHOWNORMAL); break;
         }
@@ -337,6 +359,10 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         else if (wp == TIMER_USCHECK) UpdateUsState();
         else if (wp == TIMER_USDEVCHANGE) { KillTimer(h, TIMER_USDEVCHANGE); UpdateUsState(); }
         else if (wp == TIMER_OSDHIDE) { KillTimer(h, TIMER_OSDHIDE); ShowOsd(L""); }
+        else if (wp == TIMER_UPDATE) {
+            SetTimer(h, TIMER_UPDATE, 24 * 60 * 60 * 1000, nullptr);   // 次は1日後
+            if (g_cfg.updateCheck) StartUpdateCheck(h, false);
+        }
         return 0;
     case WM_TPOSD: {
         std::wstring* t = (std::wstring*)lp;
@@ -375,6 +401,36 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_ENDSESSION:
         if (wp) ApplyCursor(0);
         return 0;
+    case WM_UPDATERESULT: {
+        bool manual = lp != 0;
+        std::wstring latest = UpdateLatestVersion();
+        if (wp == 2) {
+            Log(L"新しいバージョンがあります：%ls（今は %ls）", latest.c_str(), POINTERKIT_VERSION);
+            if (manual) AskUpdate();
+            else if (latest != g_updNotified) {   // 同じバージョンは1回だけ知らせる
+                g_updNotified = latest;
+                g_updBalloon = true;
+                Balloon((L"新しいバージョン " + latest + L" があります。ここをクリックすると更新できます。").c_str());
+            }
+        } else if (manual) {
+            if (wp == 1) MessageBoxW(nullptr, (std::wstring(L"お使いの PointerKit ") + POINTERKIT_VERSION + L" は最新バージョンです。").c_str(), kAppName, MB_OK | MB_ICONINFORMATION | MB_SETFOREGROUND);
+            else MessageBoxW(nullptr, L"新しいバージョンを確認できませんでした。インターネットにつながっているか確かめてください。", kAppName, MB_OK | MB_ICONWARNING | MB_SETFOREGROUND);
+        }
+        return 0;
+    }
+    case WM_UPDATEREADY: {
+        DlResult* r = (DlResult*)lp;
+        std::wstring err = r->error;
+        if (err.empty()) {
+            Log(L"更新：%ls → %ls", POINTERKIT_VERSION, UpdateLatestVersion().c_str());
+            if (InstallUpdate(r->exe, err)) { delete r; DestroyWindow(h); return 0; }   // 新しいバージョンが起動して入れ替わる
+        }
+        delete r;
+        Log(L"更新できませんでした：%ls", err.c_str());
+        if (MessageBoxW(nullptr, (L"更新できませんでした。\n" + err + L"\n\nダウンロードページを開きますか？（手動で差し替えられます）").c_str(),
+                        kAppName, MB_YESNO | MB_ICONWARNING | MB_SETFOREGROUND) == IDYES) OpenReleasePage();
+        return 0;
+    }
     case WM_APPLYPOINTER:
         ApplyPointer();
         return 0;
@@ -399,7 +455,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR cmd, int) {
     g_mainThreadId = GetCurrentThreadId();
     HANDLE mtx = CreateMutexW(nullptr, FALSE, L"Local\\PointerKit_SingleInstance");
     if (GetLastError() == ERROR_ALREADY_EXISTS) {
-        // すでに起動している PointerKit（古い版や別フォルダのものを含む）を終了させて入れ替わる
+        // すでに起動している PointerKit（古いバージョンや別フォルダのものを含む）を終了させて入れ替わる
         HWND other = FindWindowW(L"PointerKitWnd", nullptr);
         if (other) PostMessageW(other, WM_COMMAND, ID_EXIT, 0);
         DWORD r = WaitForSingleObject(mtx, 5000);
@@ -462,6 +518,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR cmd, int) {
     GetCursorPos(&g_wdPos);
     SetTimer(g_hwnd, TIMER_WATCHDOG, 1000, nullptr);
     SetTimer(g_hwnd, TIMER_USCHECK, 3000, nullptr);
+    SetTimer(g_hwnd, TIMER_UPDATE, 60 * 1000, nullptr);   // 起動して1分後に1回目の確認（オンのときだけ）
     RegisterUsHotkey();
     UpdateUsState();
     ApplyPointer();
@@ -476,7 +533,11 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR cmd, int) {
         MessageBoxW(nullptr, msg.c_str(), kAppName, MB_OK | MB_ICONWARNING | MB_SETFOREGROUND);
     }
 
-    if (firstRun) {
+    CleanupAfterUpdate();   // 前のバージョンの exe（PointerKit.exe.old）などを片付ける
+    if (cmd && wcsstr(cmd, L"/updated")) {
+        Log(L"%ls に更新しました", POINTERKIT_VERSION);
+        Balloon((std::wstring(L"PointerKit ") + POINTERKIT_VERSION + L" に更新しました。").c_str());
+    } else if (firstRun) {
         Balloon(L"起動しました。トレイのアイコンをクリックすると設定を開けます。");
         ShowSettings();
     } else if (cmd && wcsstr(cmd, L"/settings")) ShowSettings();

@@ -325,6 +325,7 @@ static void SaveBody(const Config& c) {
     IniPut(L"Pointer", L"Accel", c.ptrAccel);
 
     IniPut(L"General", L"Theme", c.theme);
+    IniPut(L"General", L"UpdateCheck", c.updateCheck ? 1 : 0);
     for (int b = 0; b < B_COUNT; b++) {
         IniPut(L"LongPress", kBtnNames[b], ActionToString(c.longPress[b]));
         IniPut(L"DoubleClick", kBtnNames[b], ActionToString(c.dblClick[b]));
@@ -333,6 +334,7 @@ static void SaveBody(const Config& c) {
     IniPut(L"DoubleClick", L"Interval", c.dblMs);
     IniPut(L"Scroll", L"Inertia", c.inertia);
     IniPut(L"Scroll", L"InertiaLength", c.inertiaLen);
+    IniPut(L"Scroll", L"InertiaHold", c.inertiaHold);
     for (int i = 0; i < 4; i++) IniPut(L"Corners", kCornerNames[i], ActionToString(c.corner[i]));
     IniPut(L"Corners", L"Delay", c.cornerDelay);
     IniPut(L"Corners", L"SkipFullscreen", c.cornerSkipFull);
@@ -410,7 +412,7 @@ Config MergeMouse(const Config& base, const Config& m) {
     r.vSpeed = m.vSpeed; r.hSpeed = m.hSpeed; r.accel = m.accel; r.reverse = m.reverse; r.hReverse = m.hReverse;
     r.horizontal = m.horizontal; r.swapAxis = m.swapAxis; r.axisLock = m.axisLock; r.vThreshold = m.vThreshold;
     r.hThreshold = m.hThreshold; r.realWheel = m.realWheel; r.cursorChange = m.cursorChange; r.ptrSpeed = m.ptrSpeed; r.ptrAccel = m.ptrAccel;
-    r.inertia = m.inertia; r.inertiaLen = m.inertiaLen;
+    r.inertia = m.inertia; r.inertiaLen = m.inertiaLen; r.inertiaHold = m.inertiaHold;
     r.gestureBtn = m.gestureBtn; r.gestureDist = m.gestureDist; r.gestureShow = m.gestureShow; r.gestureFreeze = m.gestureFreeze;
     r.gestures = m.gestures;
     r.longMs = m.longMs; r.dblMs = m.dblMs;
@@ -498,6 +500,7 @@ static Config LoadBody() {
     c.ptrAccel = std::min(2, std::max(0, IniInt(L"Pointer", L"Accel", 0)));
 
     c.theme = std::min(2, std::max(0, IniInt(L"General", L"Theme", 0)));
+    c.updateCheck = IniBool(L"General", L"UpdateCheck", false);
     for (int b = 0; b < B_COUNT; b++) {
         c.longPress[b] = ParseAction(IniGet(L"LongPress", kBtnNames[b], L"pass"));
         c.dblClick[b] = ParseAction(IniGet(L"DoubleClick", kBtnNames[b], L"pass"));
@@ -506,6 +509,7 @@ static Config LoadBody() {
     c.dblMs = std::min(1000, std::max(100, IniInt(L"DoubleClick", L"Interval", 300)));
     c.inertia = IniBool(L"Scroll", L"Inertia", false);
     c.inertiaLen = std::min(10, std::max(1, IniInt(L"Scroll", L"InertiaLength", 5)));
+    c.inertiaHold = IniBool(L"Scroll", L"InertiaHold", true);
     for (int i = 0; i < 4; i++) c.corner[i] = ParseAction(IniGet(L"Corners", kCornerNames[i], L"pass"));
     c.cornerDelay = std::min(3000, std::max(0, IniInt(L"Corners", L"Delay", 300)));
     c.cornerSkipFull = IniBool(L"Corners", L"SkipFullscreen", true);
